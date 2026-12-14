@@ -105,7 +105,7 @@ if USE_DROPBOX_API:
     MACRO_MONITOR_PATH = "RESEARCH/Main Monitors/Macro Monitors/Macro_Monitor_2.xlsx"
     LOGO_PATH = "RESEARCH/Database/Old/Claude/Logo.png"
     IT_POLITICS_PATH = "RESEARCH/Database/IT_Politics.xlsx"
-    FI_MONITOR_PATH  = "RESEARCH/Main Monitors/Pricing/Fixed Income Monitor.xlsx"
+    RATINGS_PATH     = "RESEARCH/Main Monitors/Pricing/ratings_monitor.xlsx"
 else:
     def get_base_path():
         home = os.path.expanduser("~")
@@ -122,7 +122,7 @@ else:
     MACRO_MONITOR_PATH = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Macro Monitors", "Macro_Monitor_2.xlsx")
     LOGO_PATH = os.path.join(DB_BASE_PATH, "Old", "Claude", "Logo.png")
     IT_POLITICS_PATH = os.path.join(DB_BASE_PATH, "IT_Politics.xlsx")
-    FI_MONITOR_PATH  = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Pricing", "Fixed Income Monitor.xlsx")
+    RATINGS_PATH     = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Pricing", "ratings_monitor.xlsx")
 
 # 3. MASTER DICTIONARY
 DATABASES = {
@@ -1062,11 +1062,11 @@ def load_tradeable_groups(bbg_route, em_spreads_route, iso2_map, iso3_map):
 
 
 @st.cache_data
-def load_rating_groups(fi_route, iso3_map):
-    """Group ISO3 countries by S&P credit rating from Fixed Income Monitor."""
+def load_rating_groups(ratings_route, iso3_map):
+    """Group ISO3 countries by S&P credit rating from ratings_monitor.xlsx (hoja Monitor)."""
     try:
-        src = get_file(fi_route)
-        df = pd.read_excel(src, sheet_name="10Y (hardcoded)", header=1, usecols=[0, 5])
+        src = get_file(ratings_route)
+        df = pd.read_excel(src, sheet_name="Monitor", usecols=["ISO3", "S&P"])
         df.columns = ["ISO3", "Rating"]
         df = df[df["ISO3"].notna() & df["Rating"].notna()].copy()
         df["ISO3"]   = df["ISO3"].astype(str).str.strip()
@@ -1270,7 +1270,7 @@ except Exception:
     pass
 
 try:
-    _rating_groups = load_rating_groups(FI_MONITOR_PATH, iso_dicts["ISO3"])
+    _rating_groups = load_rating_groups(RATINGS_PATH, iso_dicts["ISO3"])
     COUNTRY_GROUPS.update(_rating_groups)
     GROUP_CATEGORIES["Credit Rating"] = [r for r in RATING_ORDER if r in _rating_groups]
 except Exception:
