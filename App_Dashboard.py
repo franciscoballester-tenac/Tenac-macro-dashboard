@@ -83,7 +83,7 @@ def get_dropbox_client():
         return dbx
     return None
 
-def get_file(route):
+def get_file(route, quiet=False):
     """Devuelve el archivo listo para leer. Ya sea desde la API (BytesIO) o ruta local."""
     if USE_DROPBOX_API:
         dbx = get_dropbox_client()
@@ -93,7 +93,8 @@ def get_file(route):
             _, res = dbx.files_download(dbx_path)
             return io.BytesIO(res.content)
         except Exception as e:
-            st.error(f"Error descargando {dbx_path} de Dropbox: {e}")
+            if not quiet:
+                st.error(f"Error descargando {dbx_path} de Dropbox: {e}")
             raise e
     else:
         return route
@@ -102,7 +103,7 @@ if USE_DROPBOX_API:
     DB_BASE_PATH = "RESEARCH/Database"
     ISO_PATH = "RESEARCH/Database/ISO_Master_Table.xlsx"
     MACRO_MONITOR_PATH = "RESEARCH/Main Monitors/Macro Monitors/Macro_Monitor_2.xlsx"
-    LOGO_PATH = "RESEARCH/Database/Claude/Logo.png"
+    LOGO_PATH = "RESEARCH/Database/Old/Claude/Logo.png"
     IT_POLITICS_PATH = "RESEARCH/Database/IT_Politics.xlsx"
     FI_MONITOR_PATH  = "RESEARCH/Main Monitors/Pricing/Fixed Income Monitor.xlsx"
 else:
@@ -119,7 +120,7 @@ else:
     DB_BASE_PATH = os.path.join(DROPBOX_PATH, "RESEARCH", "Database")
     ISO_PATH = os.path.join(DB_BASE_PATH, "ISO_Master_Table.xlsx")
     MACRO_MONITOR_PATH = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Macro Monitors", "Macro_Monitor_2.xlsx")
-    LOGO_PATH = os.path.join(DB_BASE_PATH, "Claude", "Logo.png")
+    LOGO_PATH = os.path.join(DB_BASE_PATH, "Old", "Claude", "Logo.png")
     IT_POLITICS_PATH = os.path.join(DB_BASE_PATH, "IT_Politics.xlsx")
     FI_MONITOR_PATH  = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Pricing", "Fixed Income Monitor.xlsx")
 
@@ -1297,7 +1298,7 @@ except Exception as _e:
 
 try:
     if USE_DROPBOX_API:
-        st.sidebar.image(get_file(LOGO_PATH), use_container_width=True)
+        st.sidebar.image(get_file(LOGO_PATH, quiet=True), use_container_width=True)
     elif os.path.exists(LOGO_PATH):
         st.sidebar.image(LOGO_PATH, use_container_width=True)
 except Exception:
