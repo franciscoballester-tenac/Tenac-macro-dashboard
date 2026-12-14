@@ -106,6 +106,7 @@ if USE_DROPBOX_API:
     LOGO_PATH = "RESEARCH/Database/Old/Claude/Logo.png"
     IT_POLITICS_PATH = "RESEARCH/Database/IT_Politics.xlsx"
     RATINGS_PATH     = "RESEARCH/Main Monitors/Pricing/ratings_monitor.xlsx"
+    INFL_MONITOR_PATH = "RESEARCH/Main Monitors/Macro Monitors/Inflation monitor/Inflation_Monitor.xlsx"
 else:
     def get_base_path():
         home = os.path.expanduser("~")
@@ -123,17 +124,21 @@ else:
     LOGO_PATH = os.path.join(DB_BASE_PATH, "Old", "Claude", "Logo.png")
     IT_POLITICS_PATH = os.path.join(DB_BASE_PATH, "IT_Politics.xlsx")
     RATINGS_PATH     = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Pricing", "ratings_monitor.xlsx")
+    INFL_MONITOR_PATH = os.path.join(DROPBOX_PATH, "RESEARCH", "Main Monitors", "Macro Monitors", "Inflation monitor", "Inflation_Monitor.xlsx")
 
 # 3. MASTER DICTIONARY
 DATABASES = {
     "Inflation": {
         "file": "IMF/IMF_CPI_Global_iData.xlsx",
         "iso_format": "ISO3",
-        "source": "IMF",
+        "source": "Local sources (Inflation Monitor), IMF where local is missing or older",
         "metrics": {
-            "YoY":                                    {"sheet": "YoY",  "calc": None, "fmt": ".1f"},
-            "MoM sa":                                 {"sheet": "MoM",  "calc": None, "fmt": ".1f"},
-            "3m3m saar":                              {"sheet": "3m3m", "calc": None, "fmt": ".1f"},
+            "YoY":                                    {"sheet": "YoY",  "calc": None, "fmt": ".1f", "loader": "cpi"},
+            "MoM sa":                                 {"sheet": "MoM",  "calc": None, "fmt": ".1f", "loader": "cpi"},
+            "3m3m saar":                              {"sheet": "3m3m", "calc": None, "fmt": ".1f", "loader": "cpi"},
+            "Core YoY":                               {"sheet": "Core_YoY",  "calc": None, "fmt": ".1f", "loader": "cpi"},
+            "Core MoM sa":                            {"sheet": "Core_MoM",  "calc": None, "fmt": ".1f", "loader": "cpi"},
+            "Core 3m3m saar":                         {"sheet": "Core_3m3m", "calc": None, "fmt": ".1f", "loader": "cpi"},
             "Deviation from IT Center (pp)":          {"sheet": "YoY",  "calc": None, "fmt": ".1f", "loader": "it_deviation"},
             "Deviation from IT Center 3m3m (pp)":     {"sheet": "3m3m", "calc": None, "fmt": ".1f", "loader": "it_deviation_3m3m"}
         }
@@ -322,6 +327,9 @@ CV_VARIABLES = {
         ("YoY",                        "Inflation",                          "YoY"),
         ("3m3m saar",                  "Inflation",                          "3m3m saar"),
         ("MoM sa",                     "Inflation",                          "MoM sa"),
+        ("Core YoY",                   "Inflation",                          "Core YoY"),
+        ("Core 3m3m saar",             "Inflation",                          "Core 3m3m saar"),
+        ("Core MoM sa",                "Inflation",                          "Core MoM sa"),
         ("Deviation from target",      "Inflation Target Deviation",         "Deviation from IT Center (pp)"),
         ("Dev. from target (3m3m)",    "Inflation Target Deviation (3m3m)",  "Deviation from IT Center 3m3m (pp)"),
     ],
@@ -398,6 +406,7 @@ pio.templates.default = "plotly_dark+tenac"
 COUNTRY_VIEW_METRICS = [
     ("Macro",    "GDP Growth YoY (%)",          "Gross Domestic Product (GDP)",   "GDP YoY (Year-over-Year)",                      ".1f"),
     ("Macro",    "Inflation YoY (%)",            "Inflation",                      "YoY",                                           ".1f"),
+    ("Macro",    "Core Inflation YoY (%)",       "Inflation",                      "Core YoY",                                      ".1f"),
     ("Macro",    "IT Deviation (pp)",            "Inflation Target Deviation",     "Deviation from IT Center (pp)",                 ".1f"),
     ("Fiscal",   "Primary Balance (% GDP)",      "Fiscal Monitor (FM)",            "Primary Balance (% of GDP)",                    ".1f"),
     ("Fiscal",   "Overall Balance (% GDP)",      "Fiscal Monitor (FM)",            "Overall Balance (% of GDP)",                    ".1f"),
@@ -699,6 +708,62 @@ def load_and_transform_data(route, sheet, iso_mapping, iso_format, calc_type=Non
         df.rename(columns=iso_mapping, inplace=True)
     return df
 
+# ─────────────────────────────────────────────
+# CPI: fuente local (Inflation Monitor) con IMF de respaldo
+#   Headline: por pais se usa la fuente con el dato mas reciente (empate -> local)
+#   y la otra completa los huecos de historia. Core: solo local (IMF no tiene).
+#   Si el Inflation Monitor no se puede leer (p.ej. el pipeline semanal lo esta
+#   reescribiendo), se cae a IMF sin romper la app.
+# ─────────────────────────────────────────────
+CPI_LOCAL_SHEETS = {
+    "YoY": "YoY_Headline", "MoM": "MoM_SA_Headline", "3m3m": "3M3M_Headline",
+    "Core_YoY": "YoY_Core", "Core_MoM": "MoM_SA_Core", "Core_3m3m": "3M3M_Core",
+}
+CPI_LOCAL_NAME_FIX = {"Dominican Rep.": "Dominican Republic", "UAE": "United Arab Emirates"}
+
+def _read_cpi_sheet(route, sheet):
+    src = get_file(route, quiet=True)
+    df = pd.read_excel(src, sheet_name=sheet, index_col=0, skiprows=_get_skiprows(src, sheet))
+    df.index = pd.to_datetime(df.index, errors="coerce")
+    df = df[df.index.notna()].sort_index()
+    df.index = df.index.to_period("M").to_timestamp()
+    df = df[~df.index.duplicated(keep="last")]
+    df.columns = [str(c).strip() for c in df.columns]
+    return df.apply(pd.to_numeric, errors="coerce")
+
+@st.cache_data(ttl=3600)
+def load_cpi(kind, iso3_mapping):
+    """kind: YoY | MoM | 3m3m | Core_YoY | Core_MoM | Core_3m3m. Columnas = nombre de pais."""
+    try:
+        local = _read_cpi_sheet(INFL_MONITOR_PATH, CPI_LOCAL_SHEETS[kind]).rename(columns=CPI_LOCAL_NAME_FIX)
+        local = local.dropna(how="all", axis=1)
+    except Exception:
+        local = pd.DataFrame()
+    if kind.startswith("Core_"):
+        return local
+    imf_route = os.path.join(DB_BASE_PATH, "IMF/IMF_CPI_Global_iData.xlsx").replace("\\", "/")
+    try:
+        imf = _read_cpi_sheet(imf_route, kind).rename(columns=iso3_mapping).dropna(how="all", axis=1)
+    except Exception:
+        imf = pd.DataFrame()
+    if local.empty:
+        return imf
+    if imf.empty:
+        return local
+    idx = local.index.union(imf.index)
+    out = {}
+    for c in local.columns.union(imf.columns):
+        a = local[c].reindex(idx) if c in local.columns else None
+        b = imf[c].reindex(idx) if c in imf.columns else None
+        if a is None or b is None:
+            out[c] = a if b is None else b
+            continue
+        la, lb = a.last_valid_index(), b.last_valid_index()
+        if lb is not None and (la is None or lb > la):
+            a, b = b, a
+        out[c] = a.combine_first(b)
+    return pd.DataFrame(out, index=idx)
+
 @st.cache_data
 def load_real_mpr(mpr_route, cpi_route, iso2_mapping, iso3_mapping, cpi_sheet="YoY"):
     src_mpr = get_file(mpr_route)
@@ -715,15 +780,7 @@ def load_real_mpr(mpr_route, cpi_route, iso2_mapping, iso3_mapping, cpi_sheet="Y
     if iso2_mapping:
         df_mpr.rename(columns=iso2_mapping, inplace=True)
 
-    src_cpi = get_file(cpi_route)
-    df_cpi = pd.read_excel(src_cpi, sheet_name=cpi_sheet, index_col=0,
-                           skiprows=_get_skiprows(src_cpi, cpi_sheet))
-    df_cpi.index = pd.to_datetime(df_cpi.index)
-    df_cpi = df_cpi.sort_index()
-    df_cpi.columns = [str(c).strip() for c in df_cpi.columns]
-    df_cpi.index = df_cpi.index.to_period('M').to_timestamp()
-    if iso3_mapping:
-        df_cpi.rename(columns=iso3_mapping, inplace=True)
+    df_cpi = load_cpi(cpi_sheet, iso3_mapping)
 
     common_countries = sorted(
         [c for c in df_mpr.columns if c in df_cpi.columns and str(c) != "nan"],
@@ -923,14 +980,7 @@ def load_it_targets(it_route):
 def load_it_deviation(cpi_route, it_route, iso3_mapping, cpi_sheet="YoY"):
     """Returns DataFrame of (CPI - IT center) for all IT countries."""
     df_targets = load_it_targets(it_route)
-    src_cpi = get_file(cpi_route)
-    _skip = _get_skiprows(src_cpi, cpi_sheet)
-    df_cpi = pd.read_excel(src_cpi, sheet_name=cpi_sheet, index_col=0, skiprows=_skip)
-    df_cpi.index = pd.to_datetime(df_cpi.index)
-    df_cpi = df_cpi.sort_index()
-    df_cpi.columns = [str(c).strip() for c in df_cpi.columns]
-    if iso3_mapping:
-        df_cpi.rename(columns=iso3_mapping, inplace=True)
+    df_cpi = load_cpi(cpi_sheet, iso3_mapping)
     result = pd.DataFrame(index=df_cpi.index)
     for iso3, row in df_targets.iterrows():
         country_name = iso3_mapping.get(iso3)
@@ -983,6 +1033,8 @@ def load_df_for_metric(db_key, metric_key):
                 df_citi.index = df_citi.index.to_period("M").to_timestamp()
                 return df_citi.pct_change(12) * 100
             return df_citi
+        if metric_loader == "cpi":
+            return load_cpi(m_cfg["sheet"], iso_dicts["ISO3"])
         if metric_loader == "it_deviation":
             return load_it_deviation(file_route, IT_POLITICS_PATH, iso_dicts["ISO3"])
         if metric_loader == "it_deviation_3m3m":
@@ -1063,10 +1115,10 @@ def load_tradeable_groups(bbg_route, em_spreads_route, iso2_map, iso3_map):
 
 @st.cache_data
 def load_rating_groups(ratings_route, iso3_map):
-    """Group ISO3 countries by S&P credit rating from ratings_monitor.xlsx (hoja Monitor)."""
+    """Group ISO3 countries by average rating (S&P/Moody's/Fitch) from ratings_monitor.xlsx (hoja Monitor)."""
     try:
         src = get_file(ratings_route)
-        df = pd.read_excel(src, sheet_name="Monitor", usecols=["ISO3", "S&P"])
+        df = pd.read_excel(src, sheet_name="Monitor", usecols=["ISO3", "Rating promedio"])
         df.columns = ["ISO3", "Rating"]
         df = df[df["ISO3"].notna() & df["Rating"].notna()].copy()
         df["ISO3"]   = df["ISO3"].astype(str).str.strip()
@@ -2353,13 +2405,7 @@ if view_mode == "🎯 IT Tracker":
         cpi_route_it = os.path.join(DB_BASE_PATH, "IMF/IMF_CPI_Global_iData.xlsx").replace("\\", "/")
         df_it_dev = load_it_deviation(cpi_route_it, IT_POLITICS_PATH, iso_dicts["ISO3"])
 
-        src_cpi_it = get_file(cpi_route_it)
-        _skip_it = _get_skiprows(src_cpi_it, "YoY")
-        df_cpi_it = pd.read_excel(src_cpi_it, sheet_name="YoY", index_col=0, skiprows=_skip_it)
-        df_cpi_it.index = pd.to_datetime(df_cpi_it.index)
-        df_cpi_it = df_cpi_it.sort_index()
-        df_cpi_it.columns = [str(c).strip() for c in df_cpi_it.columns]
-        df_cpi_it.rename(columns=iso_dicts["ISO3"], inplace=True)
+        df_cpi_it = load_cpi("YoY", iso_dicts["ISO3"])
     except Exception as e:
         st.error(f"Error loading IT data: {e}")
         st.stop()
@@ -2527,6 +2573,8 @@ try:
             df = df.rename(columns=iso_dicts[iso_format])
     elif loader == "embi":
         df = load_embi(file_route, m_cfg["sheet"], iso_dicts["ISO3"])
+    elif metric_loader == "cpi":
+        df = load_cpi(m_cfg["sheet"], iso_dicts["ISO3"])
     elif metric_loader == "it_deviation":
         df = load_it_deviation(file_route, IT_POLITICS_PATH, iso_dicts["ISO3"])
     elif metric_loader == "it_deviation_3m3m":
